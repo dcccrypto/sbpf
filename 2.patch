@@ -1,0 +1,69 @@
+Subject: test r10-relative accesses with every register
+
+Parrot has separate templates for loads and stores through r10. `fuzz_alu` covers loads and stores
+for all pairs of r0 to r9, but not r10 as the base, and the tests of the fast stack accesses store
+only r1, r6, r7, r9 and r10.
+
+Store and load each of r0 to r9 at `[r10-8]` in all four sizes. The whole slot is read back after a
+store, so a store that is too wide shows as well.
+
+With the template changed to store r8 instead of r9, or r1 instead of r0, the current tests in this
+file pass and this one fails.
+---
+diff --git a/tests/execution.rs b/tests/execution.rs
+index fcfa66e..905a9ae 100644
+--- a/tests/execution.rs
++++ b/tests/execution.rs
+@@ -5136,6 +5136,52 @@ fn test_fast_stack_load_zero_extension() {
+     }
+ }
+ 
++#[test]
++fn test_fast_stack_every_register() {
++    for &sbpf_version in SBPFVersion::ALL {
++        let config = Config {
++            enabled_sbpf_versions: sbpf_version..=sbpf_version,
++            ..Config::default()
++        };
++        for reg in 0..10 {
++            for (ldx, _, stx, len) in STACK_ACCESS_SIZES.iter().copied() {
++                let mask = u64::MAX >> (64 - 8 * len);
++                // Read the whole slot back, to see that the store changed no other bytes.
++                test_interpreter_and_jit_asm!(
++                    &format!(
++                        "
++                        stdw [r10-8], -1
++                        mov32 r{reg}, 0x11223344
++                        lsh64 r{reg}, 32
++                        or64 r{reg}, 0x55667788
++                        {stx} [r10-8], r{reg}
++                        ldxdw r0, [r10-8]
++                        exit"
++                    ),
++                    config.clone(),
++                    NO_INPUT,
++                    TestContextObject::new(7),
++                    ProgramResult::Ok(0x1122_3344_5566_7788 | !mask),
++                );
++                test_interpreter_and_jit_asm!(
++                    &format!(
++                        "
++                        stw [r10-8], 0x55667788
++                        stw [r10-4], 0x11223344
++                        {ldx} r{reg}, [r10-8]
++                        mov64 r0, r{reg}
++                        exit"
++                    ),
++                    config.clone(),
++                    NO_INPUT,
++                    TestContextObject::new(5),
++                    ProgramResult::Ok(0x1122_3344_5566_7788 & mask),
++                );
++            }
++        }
++    }
++}
++
+ /// Recurse to the maximum depth, with every frame storing its distance from the deepest one at -8.
+ /// Then runs `leaf` in the deepest frame, then `after` in the first frame once returned to it.
+ fn recurse_to_max_depth(config: &Config, leaf: &str, after: &str) -> String {

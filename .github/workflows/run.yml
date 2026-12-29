@@ -1,0 +1,46 @@
+name: run
+on:
+  push:
+    branches: [ci]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        commit:
+          - a8f6c341b47d7e1ea8561fd6323d61d97c729c53
+          - 6f1b8e8c7f80a8b2f494f569b33a7d827c732bb4
+          - 580bc226cdb23ab29a6300ecf5333ddbfaf76742
+          - 2fb93405a5b5c0f3589a12d50cdbab092a28a60b
+          - d0af7d99b7d2a1eeb8c10b965939aba1a676bdaf
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # 2.90.19
+        with:
+          tool: cargo-fuzz
+      - run: ./run.sh ${{ matrix.commit }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: logs-${{ matrix.commit }}
+          path: logs.cms
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./control.sh a8f6c341b47d7e1ea8561fd6323d61d97c729c53
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: logs-control
+          path: logs.cms

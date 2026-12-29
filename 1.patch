@@ -1,0 +1,53 @@
+Subject: test callx through every register
+
+`callx` has code of its own for each register that can hold the target, but the tests only use
+r0, r1, r2, r5 and r8, and with r2 and r5 the call never gets to the target.
+
+Put the address of a different function in each of r0 to r9 and call through each one, in every
+SBPF version. Each function returns its number, so reading the wrong register shows.
+
+To see what it adds, I changed the code for one register at a time to read its neighbour. The current
+tests in this file fail for r0, r1 and r8, but pass for r2 to r7 and r9. This test fails for all ten.
+---
+diff --git a/tests/execution.rs b/tests/execution.rs
+index fcfa66e..f58d551 100644
+--- a/tests/execution.rs
++++ b/tests/execution.rs
+@@ -2411,6 +2411,37 @@ fn test_callx_unaligned_target() {
+     );
+ }
+ 
++#[test]
++fn test_callx_every_register() {
++    for &sbpf_version in SBPFVersion::ALL {
++        let config = Config {
++            enabled_sbpf_versions: sbpf_version..=sbpf_version,
++            ..Config::default()
++        };
++        // Every register holds the address of a function of its own, which returns the number of
++        // the register.
++        let (mut addresses, mut functions) = (String::new(), String::new());
++        for reg in 0..10 {
++            let address = (33 + reg * 3) * ebpf::INSN_SIZE;
++            addresses.push_str(&format!(
++                "mov64 r{reg}, 0x1\nlsh64 r{reg}, 0x20\nor64 r{reg}, {address}\n"
++            ));
++            functions.push_str(&format!(
++                "function_{reg}:\nadd64 r10, 0\nmov64 r0, {reg}\nexit\n"
++            ));
++        }
++        for reg in 0..10 {
++            test_interpreter_and_jit_asm!(
++                &format!("add64 r10, 0\n{addresses}callx r{reg}\nexit\n{functions}"),
++                config.clone(),
++                NO_INPUT,
++                TestContextObject::new(36),
++                ProgramResult::Ok(reg),
++            );
++        }
++    }
++}
++
+ #[test]
+ fn test_err_callx_oob_computed() {
+     // Just past the end of the program.
