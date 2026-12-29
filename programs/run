@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# usage: programs/run [COMMIT | BRANCH | pr/NUMBER] [SECONDS]
+#
+# Compares the engines of sbpf at that commit on random programs, one process per core. This runs
+# the generated code, so it needs an x86-64 machine. Exits with 0 if there is no difference.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+REPOSITORY=${SBPF_REPOSITORY:-https://github.com/anza-xyz/sbpf}
+COMMIT=${1:-$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' check)}
+SECONDS_EACH=${2:-60}
+
+[[ $(uname -m) == x86_64 ]] || { echo "this needs an x86-64 machine" >&2; exit 2; }
+command -v cargo >/dev/null || export PATH=$HOME/.cargo/bin:$PATH
+[[ $COMMIT != pr/* ]] || COMMIT=refs/pull/${COMMIT#pr/}/head
+[[ -d .work/sbpf.git ]] || git init -q --bare .work/sbpf.git
+git --git-dir=.work/sbpf.git fetch -q --depth 1 "$REPOSITORY" "$COMMIT"
+COMMIT=$(git --git-dir=.work/sbpf.git rev-parse FETCH_HEAD)
+echo "sbpf $COMMIT"
+
+out=.work/programs-$COMMIT
+if ! [[ -d $out/sbpf ]]; then
+    mkdir -p "$out/new"
+    git --git-dir=.work/sbpf.git archive "$COMMIT" | tar -x -C "$out/new"
+    mv "$out/new" "$out/sbpf"
+fi
+rm -rf "$out/programs"
+mkdir "$out/programs"
+cp -R programs/Cargo.toml programs/src "$out/programs/"
+(cd "$out/programs" && CARGO_TARGET_DIR=../target cargo build -q --release)
+
+pids=()
+for seed in $(seq "$(getconf _NPROCESSORS_ONLN)"); do
+    "$out/target/release/programs" "$seed" "$SECONDS_EACH" &
+    pids+=($!)
+done
+status=0
+for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+exit $status
